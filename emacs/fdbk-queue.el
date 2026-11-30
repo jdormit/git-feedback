@@ -12,8 +12,8 @@
 ;; by why they need you and ordered by `fdbk-queue-weights'.  From the
 ;; list you can start or resume a git-feedback review of an item, look
 ;; at its diff, open the pull request or jump to the agent's session.
-;; As in Dired, `d' and `z' flag items to dismiss or snooze and `x'
-;; acts on the flags.  `?' shows every command.  Set
+;; As in Dired, `d', `z' and `c' flag items to dismiss, snooze or close
+;; their review, and `x' acts on the flags.  `?' shows every command.  Set
 ;; `fdbk-queue-auto-refresh' to keep the list fresh while it is visible.
 ;;
 ;; The data comes from `fdbk queue --json'.
@@ -83,7 +83,7 @@ It is only refreshed while it is visible."
 
 (defface fdbk-queue-flagged
   '((t :inherit error))
-  "Face for the flag of an item about to be dismissed or snoozed."
+  "Face for the flag of an item about to be dismissed, snoozed or closed."
   :group 'fdbk)
 
 (defface fdbk-queue-reason
@@ -116,7 +116,8 @@ Each value is (dismissed VERSION), hiding the item until its version
 changes, or (snoozed UNTIL), hiding it until the time UNTIL.")
 
 (defvar-local fdbk-queue--flags nil
-  "Alist of item ids flagged in this buffer and the action, `dismiss' or `snooze'.")
+  "Alist of item ids flagged in this buffer and their actions.
+An action is `dismiss', `snooze' or `close'.")
 
 (defconst fdbk-queue--buffer-name "*fdbk-queue*")
 
@@ -213,6 +214,11 @@ LABEL is nil for signals that are not worth showing."
   "Return the action ITEM is flagged for in this buffer, if any."
   (alist-get (plist-get item :id) fdbk-queue--flags nil nil #'equal))
 
+(defun fdbk-queue--review-id (item)
+  "Return the id of ITEM's open review, if it has one."
+  (let ((review (plist-get item :review)))
+    (if (stringp review) review (plist-get review :id))))
+
 ;;; Rendering
 
 (defun fdbk-queue--group (item)
@@ -264,6 +270,7 @@ LABEL is nil for signals that are not worth showing."
   "m" #'fdbk-queue-magit-status
   "d" #'fdbk-queue-flag-dismiss
   "z" #'fdbk-queue-flag-snooze
+  "c" #'fdbk-queue-flag-close
   "u" #'fdbk-queue-unflag
   "r" #'fdbk-queue-restore)
 
@@ -280,6 +287,7 @@ LABEL is nil for signals that are not worth showing."
     (insert (pcase (fdbk-queue--flag-of item)
               ('dismiss (propertize "D" 'font-lock-face 'fdbk-queue-flagged))
               ('snooze (propertize "Z" 'font-lock-face 'fdbk-queue-flagged))
+              ('close (propertize "C" 'font-lock-face 'fdbk-queue-flagged))
               (_ " "))
             " " (truncate-string-to-width (plist-get item :title) 60 nil ?\s "…")
             "  " (propertize (fdbk-queue--detail item) 'font-lock-face 'fdbk-queue-detail))
@@ -425,7 +433,7 @@ that are gone unless DATA has warnings, which may mean they are missing."
 (defun fdbk-queue--start-review (item)
   "Start or resume a review of the agent work ITEM and show it."
   (let* ((default-directory (file-name-as-directory (plist-get item :dir)))
-         (review (if-let* ((id (plist-get (plist-get item :review) :id)))
+         (review (if-let* ((id (fdbk-queue--review-id item)))
                      (fdbk--call (list "show" "--review" id))
                    (fdbk--call (append (list "start" "--title" (plist-get item :title) "--")
                                        (plist-get item :spec))))))
@@ -510,6 +518,14 @@ With a prefix argument, CHOOSE among every session that edited it."
   (interactive)
   (fdbk-queue--set-flag 'snooze))
 
+(defun fdbk-queue-flag-close ()
+  "Flag the review of the item at point to be closed.
+\\<fdbk-queue-mode-map>\\[fdbk-queue-execute] closes flagged reviews."
+  (interactive)
+  (unless (fdbk-queue--review-id (fdbk-queue--item-at-point))
+    (user-error "This item has no review"))
+  (fdbk-queue--set-flag 'close))
+
 (defun fdbk-queue-unflag ()
   "Remove the flag from the item at point and move on."
   (interactive)
@@ -533,35 +549,65 @@ With a prefix argument, CHOOSE among every session that edited it."
         (condition-case nil (magit-section-forward) (user-error (throw 'found nil)))))))
 
 (defun fdbk-queue-execute ()
-  "Dismiss and snooze the flagged items, after asking."
+  "Dismiss, snooze and close the reviews of the flagged items, after asking."
   (interactive)
   (let* ((flagged (lambda (action)
                     (seq-filter (lambda (item) (eq (fdbk-queue--flag-of item) action))
                                 (plist-get fdbk-queue--data :items))))
          (dismiss (funcall flagged 'dismiss))
          (snooze (funcall flagged 'snooze))
-         (plural (lambda (items) (format "%d item%s" (length items) (if (cdr items) "s" "")))))
-    (unless (or dismiss snooze) (user-error "No flagged items"))
-    (when (or (not dismiss)
-              (y-or-n-p (format "Dismiss %s until %s? " (funcall plural dismiss)
-                                (if (cdr dismiss) "they change" "it changes"))))
+         (close (funcall flagged 'close))
+         (plural (lambda (items &optional noun)
+                   (format "%d %s%s" (length items) (or noun "item") (if (cdr items) "s" "")))))
+    (unless (or dismiss snooze close) (user-error "No flagged items"))
+    (when (and (or (not dismiss)
+                   (y-or-n-p (format "Dismiss %s until %s? " (funcall plural dismiss)
+                                     (if (cdr dismiss) "they change" "it changes"))))
+               (or (not close)
+                   (y-or-n-p (format "Close %s? " (funcall plural close "review")))))
       (let ((until (when snooze
                      (time-add nil (fdbk-queue--parse-duration
                                     (read-string (format-prompt "Snooze %s for (30m, 4h, 2d, 1w)" "1d"
                                                                 (funcall plural snooze))
                                                  nil nil "1d"))))))
-        (let ((at (fdbk-queue--next-unflagged)))
+        (let ((at (fdbk-queue--next-unflagged))
+              (closed (seq-filter #'fdbk-queue--close-review close)))
           (dolist (item dismiss)
             (fdbk-queue--hide item (list 'dismissed (plist-get item :version))))
           (dolist (item snooze)
             (fdbk-queue--hide item (list 'snoozed (time-convert until 'integer))))
+          (when closed
+            (setq fdbk-queue--data
+                  (plist-put (copy-sequence fdbk-queue--data) :items
+                             (seq-keep (lambda (item)
+                                         (cond ((not (memq item closed)) item)
+                                               ((equal (plist-get item :kind) "pull-request")
+                                                (plist-put (copy-sequence item) :review nil))))
+                                       (plist-get fdbk-queue--data :items)))))
           (setq fdbk-queue--flags
                 (seq-remove (lambda (flag)
                               (seq-find (lambda (item) (equal (plist-get item :id) (car flag)))
-                                        (append dismiss snooze)))
+                                        (append dismiss snooze closed)))
                             fdbk-queue--flags))
           (fdbk-queue--save-hidden)
-          (fdbk-queue--render at))))))
+          (fdbk-queue--render at)
+          (when closed (fdbk-queue-refresh)))))))
+
+(defun fdbk-queue--close-review (item)
+  "Close ITEM's review and detach buffers showing it.
+Return nil, after saying why, if it could not be closed."
+  (let ((id (fdbk-queue--review-id item))
+        (default-directory (file-name-as-directory (plist-get item :dir))))
+    (condition-case err
+        (progn
+          (fdbk--call (list "close" "--review" id))
+          (dolist (buffer (buffer-list))
+            (with-current-buffer buffer
+              (when (and fdbk-mode (equal fdbk--review-id id))
+                (fdbk-mode -1))))
+          t)
+      (error (message "Could not close review %s: %s" id (error-message-string err))
+             nil))))
 
 (defun fdbk-queue-restore ()
   "Bring back the dismissed or snoozed item at point."
@@ -590,9 +636,10 @@ With a prefix argument, CHOOSE among every session that edited it."
    ["Flag"
     ("d" "Flag to dismiss" fdbk-queue-flag-dismiss)
     ("z" "Flag to snooze" fdbk-queue-flag-snooze)
+    ("c" "Flag to close review" fdbk-queue-flag-close)
     ("u" "Unflag" fdbk-queue-unflag)
     ("U" "Unflag all" fdbk-queue-unflag-all)
-    ("x" "Dismiss and snooze flagged" fdbk-queue-execute)
+    ("x" "Act on flagged" fdbk-queue-execute)
     ("r" "Restore dismissed or snoozed" fdbk-queue-restore)]
    ["Queue"
     ("g" "Refresh" fdbk-queue-refresh)

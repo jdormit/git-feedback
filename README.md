@@ -63,7 +63,7 @@ Within each group, items are ordered by `fdbk-queue-weights`, and each row lists
 
 `M-x fdbk-queue` shows the last results and refreshes in the background. On an item, `RET` starts or resumes a review, `=` shows agent work's diff without one, `o` opens the pull request, `a` jumps to the newest OpenCode session that edited it (`C-u a` to choose another), and `m` opens Magit. `g` refreshes and `?` shows every command.
 
-Hiding items works like deleting files in Dired: `d` flags an item to dismiss until its code changes, `z` flags it to snooze for a while, `u` and `U` remove flags, and `x` dismisses and snoozes the flagged items. Hidden items are listed in the Snoozed and Dismissed groups, where `r` brings one back.
+Acting on items works like deleting files in Dired: `d` flags an item to dismiss until its code changes, `z` flags it to snooze for a while, `c` flags its review to be closed, `u` and `U` remove flags, and `x` acts on the flagged items. Hidden items are listed in the Snoozed and Dismissed groups, where `r` brings one back.
 
 ## OpenCode
 
