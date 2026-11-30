@@ -119,6 +119,9 @@ async function getPr(api: GitHubApi, link: Pick<GitHubLink, "repo" | "number">) 
     number: number
     title: string
     html_url: string
+    body: string | null
+    user: { login: string; type: string } | null
+    created_at: string
     head: { sha: string }
     base: { ref: string }
   }
@@ -209,7 +212,7 @@ export interface RemoteThread {
 
 export interface ConversationItem {
   id: number
-  kind: "issue-comment" | "review"
+  kind: "issue-comment" | "review" | "description"
   body: string
   createdAt: string
   url?: string
@@ -250,6 +253,9 @@ async function fetchPullData(api: GitHubApi, link: GitHubLink): Promise<PullData
     api.paginate(`${base}/pulls/${link.number}/reviews?per_page=100`),
   ])
   const conversation: ConversationItem[] = [
+    ...(pr.body?.trim()
+      ? [{ id: pr.number, kind: "description" as const, body: pr.body, createdAt: pr.created_at, url: pr.html_url, author: authorOf(pr.user) }]
+      : []),
     ...issueComments.map((c: any) => ({
       id: c.id,
       kind: "issue-comment" as const,
@@ -357,7 +363,7 @@ export function applyPull(review: Review, data: PullData): { added: number; plac
 
   let convo = review.threads.find((t) => t.github?.kind === "conversation")
   const items = data.conversation.filter((item) => {
-    const owner = threadByComment.get(`${item.kind === "issue-comment" ? "issue" : "review"}:${item.id}`)
+    const owner = threadByComment.get(linkKey(item))
     return !owner || owner === convo
   })
   if (!convo && items.length > 0) {
@@ -589,12 +595,16 @@ export async function githubPush(store: ReviewStore, id: string, api: GitHubApi,
     for (const comment of thread.comments) {
       const gh = comment.github
       if (!gh || comment.body === gh.body) continue
-      const path =
-        gh.kind === "issue-comment"
-          ? `${base}/issues/comments/${gh.id}`
-          : gh.kind === "review"
-            ? `${base}/pulls/${link.number}/reviews/${gh.id}`
-            : `${base}/pulls/comments/${gh.id}`
+      if (gh.kind === "description" && (pr.body ?? "") !== gh.body) {
+        result.skipped.push(`${thread.id}: PR description changed on GitHub; review the new text, since pushing again replaces it with your edit`)
+        continue
+      }
+      const path = {
+        "issue-comment": `${base}/issues/comments/${gh.id}`,
+        review: `${base}/pulls/${link.number}/reviews/${gh.id}`,
+        "review-comment": `${base}/pulls/comments/${gh.id}`,
+        description: `${base}/pulls/${link.number}`,
+      }[gh.kind]
       const updated = await api.request(gh.kind === "review" ? "PUT" : "PATCH", path, { body: comment.body })
       linkComment(thread.id, comment.id, { ...gh, body: updated?.body ?? comment.body })
       result.edits++

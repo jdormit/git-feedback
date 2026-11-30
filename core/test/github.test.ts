@@ -140,6 +140,54 @@ describe("githubPush", () => {
   })
 })
 
+describe("PR description", () => {
+  test("is the first conversation comment, from the PR author", async () => {
+    gh.pr.body = "This adds widgets."
+    gh.addIssueComment("LGTM overall")
+    const review = await githubStart(store, local, gh, pr)
+    const convo = review.threads.find((t) => t.github?.kind === "conversation")!
+    expect(convo.comments.map((c) => [c.author, c.body, c.github?.kind])).toEqual([
+      [{ name: "carol", kind: "human" }, "This adds widgets.", "description"],
+      [{ name: "alice", kind: "human" }, "LGTM overall", "issue-comment"],
+    ])
+  })
+
+  test("is skipped when empty", async () => {
+    gh.pr.body = "  "
+    const review = await githubStart(store, local, gh, pr)
+    expect(review.threads).toEqual([])
+  })
+
+  test("follows remote edits and pushes local ones", async () => {
+    gh.pr.body = "v1"
+    const review = await githubStart(store, local, gh, pr)
+    gh.pr.body = "v2"
+    await githubPull(store, review.id, gh)
+    const description = store.load(review.id).threads[0]!.comments[0]!
+    expect(description.body).toBe("v2")
+
+    editComment(store, review.id, description.id, "v3")
+    gh.calls = []
+    const result = await githubPush(store, review.id, gh, {})
+    expect(result.edits).toBe(1)
+    expect(gh.calls.find((c) => c.method === "PATCH")).toMatchObject({ path: `/repos/${REPO}/pulls/7`, body: { body: "v3" } })
+    expect(gh.pr.body).toBe("v3")
+    expect(store.load(review.id).threads[0]!.comments).toHaveLength(1)
+  })
+
+  test("is not overwritten when it changed on GitHub since the last pull", async () => {
+    gh.pr.body = "v1"
+    const review = await githubStart(store, local, gh, pr)
+    editComment(store, review.id, review.threads[0]!.comments[0]!.id, "mine")
+    gh.pr.body = "theirs"
+    const result = await githubPush(store, review.id, gh, {})
+    expect(result.edits).toBe(0)
+    expect(result.skipped).toEqual([expect.stringContaining("description changed on GitHub")])
+    expect(gh.pr.body).toBe("theirs")
+    expect(store.load(review.id).threads[0]!.comments[0]!.body).toBe("mine")
+  })
+})
+
 describe("githubPull", () => {
   test("takes remote resolution changes and edits, keeping local edits", async () => {
     const remoteThread = gh.addRemoteThread({ path: "src/app.txt", line: 20, body: "nice" })

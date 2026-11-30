@@ -809,6 +809,10 @@ Each line gets a bar in the left fringe."
          (plist-get pos :line)
          (fdbk--find-position (plist-get pos :path) (plist-get pos :side) (plist-get pos :line)))))
 
+(defun fdbk--pr-conversation-p (thread)
+  "Return non-nil if THREAD holds the pull request's description and comments."
+  (equal (plist-get (plist-get thread :github) :kind) "conversation"))
+
 (defun fdbk--draw (review)
   "Draw REVIEW into the current buffer."
   (setq fdbk--review review)
@@ -819,7 +823,9 @@ Each line gets a bar in the left fringe."
           (progn (fdbk--insert-after-line pos thread)
                  (push thread inline))
         (push thread elsewhere)))
-    (fdbk--insert-summary (nreverse elsewhere))
+    (setq elsewhere (nreverse elsewhere))
+    (fdbk--insert-summary (append (seq-filter #'fdbk--pr-conversation-p elsewhere)
+                                  (seq-remove #'fdbk--pr-conversation-p elsewhere)))
     ;; Only once every thread is in place, so that no thread is inserted
     ;; in front of another's fringe marks.
     (dolist (thread inline)

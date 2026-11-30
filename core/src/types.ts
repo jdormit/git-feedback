@@ -48,8 +48,9 @@ export interface Position {
 }
 
 export interface GitHubCommentLink {
+  /** For `description`, the pull request number. */
   id: number
-  kind: "review-comment" | "issue-comment" | "review"
+  kind: "review-comment" | "issue-comment" | "review" | "description"
   url?: string
   /** Body as last synced, used to detect local edits. */
   body: string

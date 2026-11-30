@@ -45,10 +45,14 @@ export class FakeGitHub implements GitHubApi {
   private nextId = 1000
   private clock = 0
 
+  readonly prCreatedAt: string
+
   constructor(
-    public pr: { number: number; title: string; headSha: string; baseRef: string; repo: string },
+    public pr: { number: number; title: string; headSha: string; baseRef: string; repo: string; body?: string | null; author?: string },
     public viewer = "jdormit",
-  ) {}
+  ) {
+    this.prCreatedAt = this.stamp()
+  }
 
   private stamp() {
     return new Date(Date.UTC(2026, 9, 1, 0, 0, this.clock++)).toISOString()
@@ -96,9 +100,16 @@ export class FakeGitHub implements GitHubApi {
         number: n,
         title: this.pr.title,
         html_url: `https://github.com/${this.pr.repo}/pull/${n}`,
+        body: this.pr.body ?? null,
+        user: this.user(this.pr.author ?? "carol"),
+        created_at: this.prCreatedAt,
         head: { sha: this.pr.headSha },
         base: { ref: this.pr.baseRef },
       }
+    }
+    if (method === "PATCH" && path === `${base}/pulls/${n}`) {
+      this.pr.body = body.body
+      return this.request("GET", path)
     }
     if (method === "POST" && path === `${base}/pulls/${n}/reviews`) {
       const review: FakeReview = {

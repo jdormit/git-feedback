@@ -321,6 +321,23 @@ hunk, and \"later\" in another hunk.  \"resolved\" is resolved."
     (should-not (assoc "Threads" (funcall imenu-create-index-function)))
     (should-not (local-variable-p 'imenu-auto-rescan))))
 
+(ert-deftest fdbk-test-pr-conversation-leads-the-summary ()
+  (fdbk-test--with-repo
+    (with-current-buffer (fdbk-test--diff-buffer)
+      (fdbk-start)
+      (fdbk--mutate '("comment" "--path" "a.txt" "--body" "file note"))
+      (fdbk--mutate '("comment" "--body" "PR description"))
+      (let ((review (copy-sequence fdbk--review)))
+        (plist-put review :threads
+                   (mapcar (lambda (thread)
+                             (if (equal (plist-get thread :anchor) '(:kind "review"))
+                                 (append '(:github (:kind "conversation")) thread)
+                               thread))
+                           (fdbk--threads)))
+        (fdbk--draw review))
+      (goto-char (point-min))
+      (should (< (search-forward "PR description") (search-forward "file note"))))))
+
 (defun fdbk-test--goto-rendered (regexp)
   "Move to the start of the rendered line matching REGEXP."
   (goto-char (point-min))

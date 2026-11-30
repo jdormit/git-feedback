@@ -101,7 +101,7 @@ fdbk github pull
 fdbk github push --event request-changes --body "A few things to look at"
 ```
 
-`github start` fetches the PR's base branch and head into the review's refs, starts a review of `base...head`, and imports existing review threads and conversation comments. `github pull` refetches and imports new comments, remote edits and resolution changes. `github push` submits new line comments as a single review, posts replies and top-level comments, and sends edits and resolution changes.
+`github start` fetches the PR's base branch and head into the review's refs, starts a review of `base...head`, and imports existing review threads and conversation comments. The PR description appears as the first conversation comment, from the PR author; editing it locally edits the description on push. `github pull` refetches and imports new comments, remote edits and resolution changes. `github push` submits new line comments as a single review, posts replies and top-level comments, and sends edits and resolution changes.
 
 A few GitHub rules shape what push does. GitHub only accepts line comments on lines inside the PR diff, so a comment on another line is posted as a file comment that names the line. New comments are placed against the PR's current head, so push refuses to post them until a `github pull` has brought the review up to date. Outdated local threads are skipped rather than placed on code they no longer describe. Resolved state syncs both ways. When a comment was edited both locally and on GitHub, the local edit wins on the next push.
 
