@@ -317,11 +317,45 @@ LABEL is nil for signals that are not worth showing."
       (user-error "No queue item at point"))
     (oref section value)))
 
+(defun fdbk-queue--section-key (section)
+  "Return a key that finds SECTION again after a redraw, if it has one."
+  (cond ((cl-typep section 'fdbk-queue-item-section) (cons 'item (plist-get (oref section value) :id)))
+        ((cl-typep section 'fdbk-queue-group-section) (cons 'group (oref section value)))))
+
+(defun fdbk-queue--place ()
+  "Return where point is, for `fdbk-queue--goto-place'."
+  (let ((section (magit-current-section)))
+    (list :key (and section
+                    (= (oref section start) (line-beginning-position))
+                    (fdbk-queue--section-key section))
+          :line (line-number-at-pos)
+          :column (current-column))))
+
+(defun fdbk-queue--find-section (key)
+  "Return the visible section with KEY."
+  (seq-find (lambda (s) (and (equal (fdbk-queue--section-key s) key)
+                             (not (and (oref s parent) (oref (oref s parent) hidden)))))
+            (append (oref magit-root-section children)
+                    (seq-mapcat (lambda (g) (oref g children))
+                                (oref magit-root-section children)))))
+
+(defun fdbk-queue--goto-place (place)
+  "Move to PLACE from `fdbk-queue--place'.
+Go back to the same section if it is still visible, or else the same line."
+  (if-let* ((section (and (plist-get place :key)
+                          (fdbk-queue--find-section (plist-get place :key)))))
+      (goto-char (oref section start))
+    (goto-char (point-min))
+    (forward-line (1- (plist-get place :line))))
+  (move-to-column (plist-get place :column)))
+
 (defun fdbk-queue--render (&optional at)
   "Redraw the queue buffer from `fdbk-queue--data', keeping folding.
-Leave point on the item with id AT, or the item at point before."
+Leave point on the item with id AT, or where it was before."
   (let ((inhibit-read-only t)
-        (at (or at (ignore-errors (plist-get (fdbk-queue--item-at-point) :id))))
+        (place (if at
+                   (list :key (cons 'item at) :line (line-number-at-pos) :column 0)
+                 (fdbk-queue--place)))
         (hidden (and magit-root-section
                      (mapcar (lambda (s) (cons (oref s value) (oref s hidden)))
                              (oref magit-root-section children))))
@@ -340,31 +374,24 @@ Leave point on the item with id AT, or the item at point before."
             (magit-insert-heading (format "%s (%d)" title (length items)))
             (mapc #'fdbk-queue--insert-item (fdbk-queue--sort items))
             (insert "\n")))))
-    (fdbk-queue--goto-item at)))
-
-(defun fdbk-queue--goto-item (id)
-  "Move to the visible item with ID, or to the top if there is none."
-  (goto-char (point-min))
-  (when id
-    (when-let* ((section (seq-find (lambda (s) (and (equal (plist-get (oref s value) :id) id)
-                                                    (not (oref (oref s parent) hidden))))
-                                   (seq-mapcat (lambda (g) (oref g children))
-                                               (oref magit-root-section children)))))
-      (goto-char (oref section start)))))
+    (fdbk-queue--goto-place place)))
 
 (defun fdbk-queue--render-buffer ()
   "Redraw the queue buffer, if it exists, keeping each window's place."
   (when-let* ((buffer (get-buffer fdbk-queue--buffer-name)))
     (let ((places (mapcar (lambda (window)
                             (with-selected-window window
-                              (list window (window-start)
-                                    (ignore-errors (plist-get (fdbk-queue--item-at-point) :id)))))
+                              (list window
+                                    (count-lines (window-start) (line-beginning-position))
+                                    (fdbk-queue--place))))
                           (get-buffer-window-list buffer nil t))))
       (with-current-buffer buffer (fdbk-queue--render))
-      (pcase-dolist (`(,window ,start ,id) places)
+      (pcase-dolist (`(,window ,lines-above ,place) places)
         (with-selected-window window
-          (fdbk-queue--goto-item id)
-          (set-window-start window start t))))))
+          (fdbk-queue--goto-place place)
+          (set-window-start window
+                            (save-excursion (forward-line (- lines-above)) (point))
+                            t))))))
 
 ;;; Commands
 
