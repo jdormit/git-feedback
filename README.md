@@ -6,6 +6,8 @@ Reviewing a change works the same way whether it's a coworker's pull request, a 
 
 A review targets anything you can pass to `git diff`: `HEAD` for the worktree, `--cached` for the index, `origin/main...my-branch` for a branch, `abc123^!` for a commit, optionally followed by `-- paths`. The arguments are kept verbatim so the review can be reopened later, but they don't pin the code down on their own. Branches move, and the worktree changes as you edit. So each time a review is refreshed, `fdbk` resolves the spec to concrete objects and records them as a numbered revision. The index and worktree are snapshotted as tree objects without touching the real index. Every revision is pinned under `refs/git-feedback/<id>/` so `git gc` keeps the reviewed code around.
 
+As with `git diff`, each argument before `--` has to name a revision or a path. `fdbk` stores paths after a `--` and relative to the worktree root, so a path that disappears later can't stop the review from refreshing. When a revision stops resolving, typically because a stacked review's base branch was deleted after its pull request merged, refreshing the review fails rather than reading the leftover argument as a path and quietly reviewing a different diff. `fdbk retarget` points the review at a new diff, such as `origin/main...my-branch`, and moves its threads there.
+
 Comments live in threads anchored to a path, a side (`old` for the base, `new` for the head), and a line or line range in a specific revision. A thread can also be about a whole file or the whole review. When a refresh produces a new revision, `fdbk` diffs each thread's file between the two revisions and moves the thread to its new line number, following renames. If the commented lines themselves changed, the thread is marked outdated and keeps the original text, the same way GitHub handles outdated comments.
 
 Reviews are JSON files in `$(git rev-parse --git-common-dir)/git-feedback/reviews/`, shared by all worktrees of a repository and never committed. Writes take a lock file and replace the file atomically, so Emacs and an agent can edit the same review concurrently. The schema is in [`core/src/types.ts`](core/src/types.ts).
@@ -28,6 +30,7 @@ fdbk show                              # unresolved threads with code context
 fdbk reply <thread> --body "Fixed in the latest revision"
 fdbk resolve <thread>
 fdbk refresh                           # record the current code and move threads
+fdbk retarget -- origin/main...HEAD    # point the review at a different diff
 ```
 
 Every command accepts `--json`, which is the contract other frontends build on. When a repository has a single open review, commands use it; otherwise pass `--review <id>` or set `$FDBK_REVIEW`. Run `fdbk --help` for the rest.
@@ -45,6 +48,8 @@ Comments are marked as written by an agent when `fdbk` runs inside Claude Code, 
 ```
 
 Run `M-x fdbk-start` in any Magit diff or revision buffer to review what it shows. Threads appear under the lines they belong to, and a summary at the top lists threads that can't be placed inline, such as outdated ones and comments on the whole review. `C-c C-r` opens the review menu: comment on the line or region at point, comment on a file or the whole review, reply, edit, resolve, refresh, and push or pull GitHub comments. `C-c C-n` and `C-c C-p` move to the next and previous unresolved thread; with a prefix argument they stop at resolved threads too. Threads are also listed in `imenu`. When an agent changes the review, the buffer redraws on its own.
+
+To point a review at a different diff, show that diff in Magit and run `M-x fdbk-retarget` (`t` in the review menu), then pick the review. This is how to rescue a review whose base branch was deleted.
 
 Staging and discarding still work while a review is shown, because the inline comment text is removed before Magit reads a hunk.
 
@@ -73,7 +78,7 @@ For OpenCode 2 (2.0.29 or later), add the plugin to `opencode.jsonc`:
 "plugins": ["github:jdormit/git-feedback"]
 ```
 
-It gives agents `review_list`, `review_show`, `review_refresh`, `review_reply`, `review_resolve` and `review_comment`, and registers an `/address-review` command that asks the agent to work through the open threads: fix what it agrees with, reply to everything, and resolve only the threads it actually addressed. Agent comments are marked as written by an agent, so they're easy to tell apart from yours. The plugin also bundles the [`fdbk` agent skill](#agent-skill), so you don't need to install it separately.
+It gives agents `review_list`, `review_show`, `review_refresh`, `review_retarget`, `review_reply`, `review_resolve` and `review_comment`, and registers an `/address-review` command that asks the agent to work through the open threads: fix what it agrees with, reply to everything, and resolve only the threads it actually addressed. Agent comments are marked as written by an agent, so they're easy to tell apart from yours. The plugin also bundles the [`fdbk` agent skill](#agent-skill), so you don't need to install it separately.
 
 Agents call the review tools through `execute`, using their paths in the Code Mode catalog. `review_list` returns structured review summaries for filtering and combining results; its display text is unchanged. `review_show` returns the formatted review with code context.
 

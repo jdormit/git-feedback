@@ -75,7 +75,7 @@ test("exports a plugin definition with a stable id", () => {
 
 test("registers every review tool with a JSON Schema input", () => {
   expect([...tools.keys()].sort()).toEqual(
-    ["review_comment", "review_list", "review_refresh", "review_reply", "review_resolve", "review_show"].sort(),
+    ["review_comment", "review_list", "review_refresh", "review_reply", "review_resolve", "review_retarget", "review_show"].sort(),
   )
   for (const t of tools.values()) {
     expect(t.input.type).toBe("object")
@@ -121,6 +121,17 @@ test("plugin instances use their own location for session tool calls", async () 
   } finally {
     other.cleanup()
   }
+})
+
+test("review_retarget changes the spec and reports errors", async () => {
+  repo.git("branch", "gone")
+  const { review } = startReview(store, repo.dir, { spec: ["gone"] })
+  repo.git("branch", "-D", "gone")
+
+  expect(await call("review_show", {})).toContain("ambiguous argument 'gone'")
+  expect(await call("review_retarget", { spec: ["nope"] })).toMatch(/^Error: ambiguous argument 'nope'/)
+  expect(await call("review_retarget", { spec: ["HEAD"] })).toContain(`Retargeted review ${review.id} to git diff HEAD`)
+  expect(store.load(review.id).target.spec).toEqual(["HEAD"])
 })
 
 test("agents reply and resolve as agents", async () => {

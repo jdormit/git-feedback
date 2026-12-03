@@ -319,7 +319,9 @@ the error text on failure."
     (if (equal (ignore-errors (fdbk--buffer-spec)) fdbk--attached-spec)
         (fdbk--render t)
       (fdbk-mode -1)
-      (message "This buffer now shows a different diff; review detached"))))
+      (message (substitute-command-keys
+                "This buffer now shows a different diff; review detached \\
+(\\[fdbk-retarget] moves it here)")))))
 
 ;;; Watching for changes by other frontends
 
@@ -1140,6 +1142,22 @@ With a prefix argument, ask for a TITLE."
                                    (cons "--" (fdbk--buffer-spec))))))
     (fdbk--attach review)))
 
+(defun fdbk-retarget (review-id)
+  "Point the review REVIEW-ID at the diff in the current Magit buffer.
+Use this when a review's diff can no longer be shown, such as after
+its base branch was deleted.  Threads move onto the new diff."
+  (interactive
+   (progn
+     (unless (derived-mode-p 'magit-diff-mode)
+       (user-error "Run this in a Magit diff or revision buffer"))
+     (list (plist-get (fdbk--read-review "Retarget review: ") :id))))
+  (unless (derived-mode-p 'magit-diff-mode)
+    (user-error "Run this in a Magit diff or revision buffer"))
+  (let ((result (fdbk--call (append (list "retarget" "--review" review-id "--")
+                                    (fdbk--buffer-spec)))))
+    (when fdbk-mode (fdbk-mode -1))
+    (fdbk--attach (plist-get result :review))))
+
 (defun fdbk--open-review (review)
   "Show REVIEW's diff in a Magit buffer and attach the review to it."
   (let ((default-directory (file-name-as-directory
@@ -1154,17 +1172,22 @@ With a prefix argument, ask for a TITLE."
 With a prefix argument ALL, include closed reviews."
   (interactive "P")
   (let* ((default-directory (magit-toplevel))
-         (reviews (fdbk--call (append '("list") (and all '("--all"))))))
+         (choice (fdbk--read-review "Review: " all)))
+    (when (equal (plist-get choice :status) "closed")
+      (fdbk--call (list "reopen" "--review" (plist-get choice :id))))
+    (fdbk--open-review (fdbk--call (list "show" "--no-refresh" "--review" (plist-get choice :id))))))
+
+(defun fdbk--read-review (prompt &optional all)
+  "Read a review of this repository with PROMPT; return its summary.
+With ALL, include closed reviews."
+  (let ((reviews (fdbk--call (append '("list") (and all '("--all"))))))
     (unless reviews (user-error "No reviews"))
-    (let* ((choices (mapcar (lambda (r)
-                              (cons (format "%s  %-6s %3d open  %s" (plist-get r :id) (plist-get r :status)
-                                            (plist-get r :unresolved) (plist-get r :title))
-                                    r))
-                            reviews))
-           (choice (cdr (assoc (completing-read "Review: " choices nil t) choices))))
-      (when (equal (plist-get choice :status) "closed")
-        (fdbk--call (list "reopen" "--review" (plist-get choice :id))))
-      (fdbk--open-review (fdbk--call (list "show" "--no-refresh" "--review" (plist-get choice :id)))))))
+    (let ((choices (mapcar (lambda (r)
+                             (cons (format "%s  %-6s %3d open  %s" (plist-get r :id) (plist-get r :status)
+                                           (plist-get r :unresolved) (plist-get r :title))
+                                   r))
+                           reviews)))
+      (cdr (assoc (completing-read prompt choices nil t) choices)))))
 
 ;;; GitHub
 
@@ -1245,6 +1268,7 @@ EVENT is \"approve\", \"request-changes\" or \"comment\"."
    ["Review"
     ("s" "Start or resume in this buffer" fdbk-start)
     ("o" "Open review..." fdbk-open)
+    ("t" "Retarget review to this diff..." fdbk-retarget)
     ("g" "Refresh" fdbk-refresh :if (lambda () fdbk-mode))
     ("Q" "Close review" fdbk-close-review :if (lambda () fdbk-mode))
     ("D" "Delete review" fdbk-delete-review :if (lambda () fdbk-mode))]

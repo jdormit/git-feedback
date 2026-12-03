@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { isAbsolute, join, resolve } from "node:path"
 import { emptyTree, git, gitTry, resolveCommitish, resolveObject } from "./git"
 
 export interface ParsedSpec {
@@ -25,22 +25,91 @@ function isRevArg(cwd: string, arg: string): boolean {
   return resolveObject(cwd, arg) !== null
 }
 
-/** Split `git diff` arguments into the parts that decide what is compared. */
-export function parseSpec(spec: string[], cwd: string): ParsedSpec {
+function isMagicPathspec(arg: string): boolean {
+  return arg.startsWith(":")
+}
+
+function looksLikePathspec(arg: string): boolean {
+  return isMagicPathspec(arg) || /[*?[\\]/.test(arg)
+}
+
+function isTracked(cwd: string, arg: string): boolean {
+  return (
+    gitTry(["ls-files", "--error-unmatch", "--", arg], { cwd }) !== null ||
+    !!gitTry(["ls-tree", "--name-only", "HEAD", "--", arg], { cwd })?.trim()
+  )
+}
+
+/**
+ * Like git, an argument before `--` must be a revision or a path. Unlike git,
+ * a tracked path that was deleted still counts, so deleting a file under
+ * review doesn't make the review unrefreshable.
+ */
+function checkPathArg(cwd: string, arg: string, hasDashDash: boolean): void {
+  if (hasDashDash) throw new Error(`bad revision '${arg}'`)
+  if (existsSync(resolve(cwd, arg)) || looksLikePathspec(arg) || isTracked(cwd, arg)) return
+  throw new Error(
+    `ambiguous argument '${arg}': unknown revision or path not in the working tree. Use '--' to separate paths from revisions`,
+  )
+}
+
+type ArgKind = "option" | "rev" | "path"
+
+function classify(spec: string[], cwd: string): { parsed: ParsedSpec; kinds: ArgKind[] } {
   const parsed: ParsedSpec = { revs: [], paths: [], cached: false, mergeBase: false }
+  const hasDashDash = spec.includes("--")
+  const kinds: ArgKind[] = []
   let afterDashDash = false
   for (const arg of spec) {
-    if (afterDashDash) parsed.paths.push(arg)
+    let kind: ArgKind = "option"
+    if (afterDashDash) kind = "path"
     else if (arg === "--") afterDashDash = true
     else if (arg === "--cached" || arg === "--staged") parsed.cached = true
     else if (arg === "--merge-base") parsed.mergeBase = true
     else if (arg === "--no-index") throw new Error("--no-index diffs are not supported")
-    else if (arg.startsWith("-")) continue
-    else if (parsed.paths.length === 0 && isRevArg(cwd, arg)) parsed.revs.push(arg)
-    else parsed.paths.push(arg)
+    else if (arg.startsWith("-")) {
+      // Other git diff options don't change what is compared.
+    } else if (parsed.paths.length === 0 && isRevArg(cwd, arg)) kind = "rev"
+    else {
+      checkPathArg(cwd, arg, hasDashDash)
+      kind = "path"
+    }
+    if (kind === "rev") parsed.revs.push(arg)
+    if (kind === "path") parsed.paths.push(arg)
+    kinds.push(kind)
   }
   if (parsed.revs.length > 2) throw new Error("Combined diffs of more than two revisions are not supported")
-  return parsed
+  return { parsed, kinds }
+}
+
+/** Split `git diff` arguments into the parts that decide what is compared. */
+export function parseSpec(spec: string[], cwd: string): ParsedSpec {
+  return classify(spec, cwd).parsed
+}
+
+function prefixPathspec(prefix: string, arg: string): string {
+  if (isAbsolute(arg)) return arg
+  if (!isMagicPathspec(arg)) return join(prefix, arg)
+  const long = /^:\(([^)]*)\)(.*)$/.exec(arg)
+  if (long) {
+    const [, magic = "", pattern = ""] = long
+    return magic.split(",").includes("top") ? arg : `:(${magic})${join(prefix, pattern)}`
+  }
+  const [, magic = "", pattern = ""] = /^:([!^/]*):?(.*)$/.exec(arg) ?? []
+  return magic.includes("/") ? arg : `:${magic}${join(prefix, pattern)}`
+}
+
+/**
+ * Check SPEC as given in directory CWD and rewrite it the way reviews store
+ * it: paths relative to the worktree root, after a `--`, so that later
+ * refreshes never have to guess whether an argument is a path.
+ */
+export function normalizeSpec(spec: string[], cwd: string): string[] {
+  const { kinds } = classify(spec, cwd)
+  const prefix = git(["rev-parse", "--show-prefix"], { cwd }).trim()
+  const rooted = spec.map((arg, i) => (prefix && kinds[i] === "path" ? prefixPathspec(prefix, arg) : arg))
+  if (spec.includes("--") || !kinds.includes("path")) return rooted
+  return [...rooted.filter((_, i) => kinds[i] !== "path"), "--", ...rooted.filter((_, i) => kinds[i] === "path")]
 }
 
 function mergeBase(cwd: string, a: string, b: string): string {

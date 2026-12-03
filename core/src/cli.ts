@@ -14,6 +14,7 @@ import {
   editComment,
   refreshReview,
   reply,
+  retargetReview,
   setResolved,
   setStatus,
   startReview,
@@ -32,6 +33,8 @@ Reviews
   list [--all]                                           list reviews (open only unless --all)
   show [--all] [--no-refresh]                            show threads (refreshes first)
   refresh                                                re-resolve the diff and move threads
+  retarget [--title T] [--] <git diff args>...           point the review at a different diff
+                                                         (\`retarget --\` for unstaged changes)
   close | reopen | rm                                    change status or delete a review
 
 Comments
@@ -105,8 +108,8 @@ function int(value: string | undefined, name: string): number | undefined {
 
 export async function run(argv: string[], ctx: RunContext): Promise<number> {
   const dashDash = argv.indexOf("--")
-  // Everything after `start ... --` is the git diff spec, which may contain its own `--`.
-  const specSplit = dashDash >= 0 && argv.slice(0, dashDash).includes("start")
+  // Everything after `start|retarget ... --` is the git diff spec, which may contain its own `--`.
+  const specSplit = dashDash >= 0 && argv.slice(0, dashDash).some((arg) => arg === "start" || arg === "retarget")
   const optionArgs = specSplit ? argv.slice(0, dashDash) : argv
   const { values, positionals } = parseArgs({ args: optionArgs, options: OPTIONS, allowPositionals: true, strict: true })
   const [command, ...rest] = positionals
@@ -150,10 +153,14 @@ export async function run(argv: string[], ctx: RunContext): Promise<number> {
     return value
   }
 
+  const diffSpec = () => {
+    const afterDashDash = specSplit ? argv.slice(dashDash + 1) : []
+    return rest.length && specSplit ? [...rest, "--", ...afterDashDash] : [...rest, ...afterDashDash]
+  }
+
   switch (command) {
     case "start": {
-      const afterDashDash = specSplit ? argv.slice(dashDash + 1) : []
-      const spec = rest.length && specSplit ? [...rest, "--", ...afterDashDash] : [...rest, ...afterDashDash]
+      const spec = diffSpec()
       const { review, created } = startReview(store, cwd, { spec, title: values.title, reuse: !values.new })
       out(review, `${created ? "Started" : "Resumed"} review ${review.id}: ${review.title}`)
       return 0
@@ -185,6 +192,17 @@ export async function run(argv: string[], ctx: RunContext): Promise<number> {
       const { review, changed } = refreshReview(store, selected().id)
       const outdated = review.threads.filter((t) => t.outdated).length
       out({ changed, review }, changed ? `Now at revision ${review.target.revisions.length}; ${outdated} outdated thread(s).` : "No changes.")
+      return 0
+    }
+    case "retarget": {
+      if (!rest.length && !specSplit) throw new Error("Pass the new git diff arguments; use `fdbk retarget --` for unstaged changes")
+      const { review, changed } = retargetReview(store, selected().id, cwd, { spec: diffSpec(), title: values.title })
+      const outdated = review.threads.filter((t) => t.outdated).length
+      out(
+        { changed, review },
+        `Retargeted review ${review.id} to ${["git diff", ...review.target.spec].join(" ")}` +
+          (changed ? `; now at revision ${review.target.revisions.length}, ${outdated} outdated thread(s).` : "."),
+      )
       return 0
     }
     case "close":

@@ -9,7 +9,7 @@ git-feedback stores code reviews of any `git diff` locally in the repository. A 
 
 ## Which interface to use
 
-If the `review_list`, `review_show`, `review_refresh`, `review_reply`, `review_resolve` and `review_comment` tools are available (the OpenCode plugin), use them. In OpenCode they are Code Mode tools: call them through `execute` at their exact catalog paths. Their arguments mirror the CLI below.
+If the `review_list`, `review_show`, `review_refresh`, `review_retarget`, `review_reply`, `review_resolve` and `review_comment` tools are available (the OpenCode plugin), use them. In OpenCode they are Code Mode tools: call them through `execute` at their exact catalog paths. Their arguments mirror the CLI below.
 
 Otherwise, run the `fdbk` command (also available as `git feedback`). Add `--json` to any command when you need structured output.
 
@@ -24,6 +24,7 @@ The tools only see reviews in the repository the session was started in. To work
 | Resolve or reopen | `fdbk resolve <thread>`, `fdbk unresolve <thread>` | `review_resolve` |
 | Start a thread | `fdbk comment [--path P [--line N [--start-line M]] [--side old\|new]] --body TEXT` | `review_comment` |
 | Start or resume a review | `fdbk start [--title T] -- <git diff args>` | none |
+| Point a review at a different diff | `fdbk retarget [--title T] -- <git diff args>` | `review_retarget` |
 
 Commands use the only open review in the repository. When there are several, pass `--review <id>` (or the `review` argument), using an id from the list. Thread ids may be shortened to any unique prefix. For bodies with several lines or shell metacharacters, use `--body-file -` and pipe the text on stdin.
 
@@ -52,6 +53,10 @@ fdbk comment --body "Comment on the whole review"
 ```
 
 Line numbers refer to the new side of the diff unless you pass `--side old`. Use `--start-line` with `--line` to comment on a range.
+
+## When a review's diff no longer resolves
+
+If `fdbk show` warns or `fdbk refresh` fails with `ambiguous argument '<arg>': unknown revision or path not in the working tree`, a revision in the review's diff no longer exists. Usually a stacked review's base branch was deleted after its pull request merged. Don't work around it. Tell the user, suggest a replacement such as `origin/main...<branch>`, and run `fdbk retarget -- <new git diff args>` only once they agree.
 
 ## GitHub
 

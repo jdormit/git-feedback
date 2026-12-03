@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { formatReview, summarize } from "../../core/src/format"
 import { openRepo } from "../../core/src/git"
-import { addThread, refreshReview, reply, setResolved } from "../../core/src/review"
+import { addThread, refreshReview, reply, retargetReview, setResolved } from "../../core/src/review"
 import { ReviewStore } from "../../core/src/store"
 import type { Author } from "../../core/src/types"
 
@@ -139,6 +139,29 @@ export default Plugin.define({
             if (!changed) return "No changes since the last revision."
             const outdated = review.threads.filter((t) => t.outdated && !t.resolved).length
             return `Now at revision ${review.target.revisions.length}. ${outdated} unresolved thread(s) are outdated because their code changed.`
+          })
+        },
+      })
+      editor.add({
+        name: "review_retarget",
+        description:
+          "Point a review at a different diff, such as after its base branch was deleted, and move threads onto it. " +
+          "spec holds the new `git diff` arguments. Ask the user which diff to review before calling this.",
+        input: object(
+          {
+            review: reviewArg,
+            spec: { type: "array", items: { type: "string" }, description: "git diff arguments, e.g. [\"origin/main...my-branch\"]" },
+            title: { type: "string", description: "New title. Defaults to keeping a custom title." },
+          },
+          ["spec"],
+        ),
+        execute: async (input) => {
+          const args = input as ReviewArgs & { spec: string[]; title?: string }
+          return withStore((store, toplevel) => {
+            const id = store.select(args.review, toplevel).id
+            const { review } = retargetReview(store, id, directory, { spec: args.spec, title: args.title })
+            const outdated = review.threads.filter((t) => t.outdated && !t.resolved).length
+            return `Retargeted review ${review.id} to ${["git diff", ...review.target.spec].join(" ")}. ${outdated} unresolved thread(s) are outdated.`
           })
         },
       })

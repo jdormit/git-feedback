@@ -200,6 +200,18 @@ test("a review leaves the queue until the code changes or an agent replies", asy
   ])
 })
 
+test("a review whose spec branch was deleted no longer covers its worktree", async () => {
+  const wt = worktree("stacked")
+  commitIn(wt, "a.txt", lines(12))
+  repo.git("branch", "gone", "origin/main")
+  startReview(new ReviewStore(openRepo(wt)), wt, { spec: ["gone...HEAD"] })
+  repo.git("branch", "-D", "gone")
+
+  const { items } = await buildQueue({ repos: [repo.dir] }, deps([session(wt)]))
+
+  expect(items).toMatchObject([{ kind: "agent", id: `worktree:${wt}`, state: "unreviewed" }])
+})
+
 test("pull requests carry the signals used to prioritize them", async () => {
   repo.git("config", "user.email", "me@example.com")
   repo.commit("touch lib", { "lib/mine.rb": "mine 2\n" })

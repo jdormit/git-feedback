@@ -9,6 +9,7 @@ import {
   editComment,
   refreshReview,
   reply,
+  retargetReview,
   setResolved,
   startReview,
 } from "../src/review"
@@ -48,6 +49,80 @@ describe("startReview", () => {
     expect(again.created).toBe(false)
     expect(again.review.id).toBe(first.id)
     expect(startReview(store, repo.dir, { spec: ["HEAD"], reuse: false }).review.id).not.toBe(first.id)
+  })
+})
+
+describe("startReview from a subdirectory", () => {
+  test("stores paths relative to the worktree root so refresh still finds them", () => {
+    repo.write("src/a.txt", lines(31))
+    const { review } = startReview(store, join(repo.dir, "src"), { spec: ["HEAD", "a.txt"] })
+    expect(review.target.spec).toEqual(["HEAD", "--", "src/a.txt"])
+    expect(review.title).toBe("git diff HEAD -- src/a.txt")
+    repo.write("src/a.txt", lines(32))
+    expect(refreshReview(store, review.id).changed).toBe(true)
+    expect(startReview(store, join(repo.dir, "src"), { spec: ["HEAD", "a.txt"] }).review.id).toBe(review.id)
+  })
+})
+
+describe("retargetReview", () => {
+  function stacked() {
+    repo.git("checkout", "-q", "-b", "base")
+    repo.commit("base", { "b.txt": lines(6, "b") })
+    repo.git("checkout", "-q", "-b", "feature")
+    repo.commit("feature", { "src/a.txt": lines(31) })
+    const { review } = startReview(store, repo.dir, { spec: ["base...feature"] })
+    const { thread } = addThread(store, review.id, { location: { path: "src/a.txt", side: "new", line: 31 }, body: "x", author: me })
+    repo.git("checkout", "-q", "main")
+    repo.git("merge", "-q", "--squash", "base")
+    repo.git("commit", "-q", "-m", "squash base")
+    repo.git("branch", "-q", "-D", "base")
+    return { review, thread }
+  }
+
+  test("changes the spec, records a revision and keeps threads anchored", () => {
+    const { review, thread } = stacked()
+    const result = retargetReview(store, review.id, repo.dir, { spec: ["main...feature"] })
+    expect(result.changed).toBe(true)
+    expect(result.review.target.spec).toEqual(["main...feature"])
+    expect(result.review.title).toBe("git diff main...feature")
+    expect(result.review.target.revisions).toHaveLength(2)
+    const moved = result.review.threads.find((t) => t.id === thread.id)!
+    expect(moved.outdated).toBe(false)
+    expect(moved.position).toMatchObject({ revision: 2, line: 31 })
+  })
+
+  test("keeps a custom title unless a new one is given", () => {
+    const { review } = stacked()
+    store.mutate(review.id, (r) => (r.title = "Stacked work"))
+    expect(retargetReview(store, review.id, repo.dir, { spec: ["main...feature"] }).review.title).toBe("Stacked work")
+    expect(retargetReview(store, review.id, repo.dir, { spec: ["main..feature"], title: "New" }).review.title).toBe("New")
+  })
+
+  test("leaves the review untouched when the new spec does not resolve", () => {
+    const { review } = stacked()
+    expect(() => retargetReview(store, review.id, repo.dir, { spec: ["gone...feature"] })).toThrow(/ambiguous argument/)
+    expect(store.load(review.id).target.spec).toEqual(["base...feature"])
+  })
+
+  test("reads paths relative to the review's worktree when run from another one", () => {
+    const { review } = stacked()
+    const wt = `${repo.dir}-wt`
+    repo.git("worktree", "add", "-q", "--detach", wt, "main")
+    try {
+      const result = retargetReview(store, review.id, join(wt, "src"), { spec: ["main...feature", "--", "a.txt"] })
+      expect(result.review.target.spec).toEqual(["main...feature", "--", "a.txt"])
+    } finally {
+      repo.git("worktree", "remove", "--force", wt)
+    }
+  })
+
+  test("refuses reviews of GitHub pull requests", () => {
+    const { review } = startReview(store, repo.dir, { spec: ["HEAD"] })
+    store.mutate(review.id, (r) => {
+      r.target.spec = [`refs/git-feedback/${r.id}/github/base...refs/git-feedback/${r.id}/github/head`]
+      r.github = { host: "github.com", repo: "acme/app", number: 1, url: "u", title: "t" }
+    })
+    expect(() => retargetReview(store, review.id, repo.dir, { spec: ["HEAD"] })).toThrow(/pull request/)
   })
 })
 
@@ -137,6 +212,22 @@ describe("refreshReview", () => {
     const { review } = setup()
     expect(refreshReview(store, review.id).changed).toBe(false)
     expect(store.load(review.id).target.revisions).toHaveLength(1)
+  })
+
+  test("fails without recording a revision when a spec branch is deleted", () => {
+    repo.git("checkout", "-q", "-b", "base")
+    repo.git("checkout", "-q", "-b", "feature")
+    repo.commit("feature", { "b.txt": lines(6, "b") })
+    const { review } = startReview(store, repo.dir, { spec: ["base...feature"] })
+    addThread(store, review.id, { location: { path: "b.txt", side: "new", line: 6 }, body: "x", author: me })
+    repo.git("branch", "-q", "-D", "base")
+    repo.write("src/a.txt", "dirty\n")
+
+    expect(() => refreshReview(store, review.id)).toThrow(/ambiguous argument 'base...feature'/)
+    expect(() => startReview(store, repo.dir, { spec: ["base...feature"] })).toThrow(/ambiguous argument/)
+    const after = store.load(review.id)
+    expect(after.target.revisions).toHaveLength(1)
+    expect(after.threads[0]!.outdated).toBeFalsy()
   })
 
   test("moves threads past edits and marks edited anchors outdated", () => {

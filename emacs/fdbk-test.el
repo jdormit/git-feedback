@@ -231,6 +231,18 @@ Return to the review buffer afterwards, as a user would."
         (should fdbk-mode)
         (should (equal fdbk--review-id (plist-get review :id)))))))
 
+(ert-deftest fdbk-test-retarget-moves-review-to-this-buffer ()
+  (fdbk-test--with-repo
+    (fdbk-test--git "branch" "gone")
+    (let ((review (fdbk--call '("start" "--title" "Old" "--" "gone"))))
+      (fdbk-test--git "branch" "-D" "gone")
+      (with-current-buffer (fdbk-test--diff-buffer)
+        (fdbk-retarget (plist-get review :id))
+        (should fdbk-mode)
+        (should (equal fdbk--review-id (plist-get review :id)))
+        (should (equal (plist-get (plist-get fdbk--review :target) :spec) '("HEAD")))
+        (should (equal (plist-get fdbk--review :title) "Old"))))))
+
 (ert-deftest fdbk-test-kill-buffer-removes-watch ()
   (fdbk-test--with-repo
     (let (watch)

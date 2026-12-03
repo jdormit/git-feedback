@@ -53,6 +53,32 @@ test("argument errors are reported", async () => {
   await expect(fdbk(["frobnicate"])).rejects.toThrow(/Unknown command/)
 })
 
+test("a spec revision that no longer resolves stops refresh and show", async () => {
+  repo.git("branch", "gone")
+  const started = (await fdbk(["start", "--json", "gone"])).json()
+  repo.git("branch", "-D", "gone")
+  repo.write("a.txt", lines(12))
+
+  await expect(fdbk(["refresh"])).rejects.toThrow(/ambiguous argument 'gone'/)
+  const shown = await fdbk(["show", "--json"])
+  expect(shown.stderr).toMatch(/could not refresh review .*ambiguous argument 'gone'/)
+  expect(shown.json().target.revisions).toHaveLength(1)
+  await expect(fdbk(["start", "gone"])).rejects.toThrow(/ambiguous argument 'gone'/)
+  expect(started.target.revisions).toHaveLength(1)
+})
+
+test("retarget changes a review's spec", async () => {
+  repo.git("branch", "gone")
+  const started = (await fdbk(["start", "--json", "gone"])).json()
+  repo.git("branch", "-D", "gone")
+
+  const retargeted = (await fdbk(["retarget", "--json", "--title", "Fixed", "--", "HEAD", "--", "a.txt"])).json()
+  expect(retargeted.review).toMatchObject({ id: started.id, title: "Fixed", target: { spec: ["HEAD", "--", "a.txt"] } })
+  expect((await fdbk(["retarget", "main"])).stdout).toMatch(new RegExp(`Retargeted review ${started.id} to git diff main`))
+  expect((await fdbk(["retarget", "--json", "--"])).json().review.target.spec).toEqual([])
+  await expect(fdbk(["retarget"])).rejects.toThrow(/git diff arguments/)
+})
+
 test("start keeps revisions before a -- path separator", async () => {
   const a = (await fdbk(["start", "--json", "HEAD", "--", "a.txt"])).json()
   expect(a.target.spec).toEqual(["HEAD", "--", "a.txt"])

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto"
 import { changedPaths, hunksBetween, mapLine } from "./diff"
 import { configValue, git, gitTry, openRepo, readLines } from "./git"
 import type { ReviewStore } from "./store"
-import { resolveSpec } from "./target"
+import { normalizeSpec, resolveSpec } from "./target"
 import { SCHEMA_VERSION, type Author, type Comment, type Position, type Review, type Revision, type Side, type Thread } from "./types"
 
 const now = () => new Date().toISOString()
@@ -74,6 +74,10 @@ export function findComment(review: Review, idOrPrefix: string): { thread: Threa
   return matches[0]!
 }
 
+function defaultTitle(spec: string[]): string {
+  return ["git diff", ...spec].join(" ")
+}
+
 export interface StartOptions {
   spec: string[]
   title?: string
@@ -86,13 +90,14 @@ export interface StartOptions {
 
 export function startReview(store: ReviewStore, cwd: string, opts: StartOptions): { review: Review; created: boolean } {
   const { toplevel } = openRepo(cwd)
+  const spec = normalizeSpec(opts.spec, cwd)
   if (opts.reuse !== false) {
     const existing = store
       .list()
-      .find((r) => r.status === "open" && r.target.worktree === toplevel && JSON.stringify(r.target.spec) === JSON.stringify(opts.spec))
+      .find((r) => r.status === "open" && r.target.worktree === toplevel && JSON.stringify(r.target.spec) === JSON.stringify(spec))
     if (existing) return { review: refreshReview(store, existing.id).review, created: false }
   }
-  const { base, head } = resolveSpec(opts.spec, toplevel)
+  const { base, head } = resolveSpec(spec, toplevel)
   const id = opts.id ?? newId(4, new Set(store.list().map((r) => r.id)))
   const createdAt = now()
   const revision: Revision = { n: 1, base, head, createdAt }
@@ -100,11 +105,11 @@ export function startReview(store: ReviewStore, cwd: string, opts: StartOptions)
   const review: Review = {
     schemaVersion: SCHEMA_VERSION,
     id,
-    title: opts.title ?? (opts.spec.length ? `git diff ${opts.spec.join(" ")}` : "git diff"),
+    title: opts.title ?? defaultTitle(spec),
     status: "open",
     createdAt,
     updatedAt: createdAt,
-    target: { spec: opts.spec, worktree: toplevel, revisions: [revision] },
+    target: { spec, worktree: toplevel, revisions: [revision] },
     threads: [],
     ...(opts.github ? { github: opts.github } : {}),
   }
@@ -177,6 +182,29 @@ export function refreshReview(store: ReviewStore, id: string): { review: Review;
     }
     return { review, changed: true }
   })
+}
+
+export interface RetargetOptions {
+  spec: string[]
+  title?: string
+}
+
+/** Point the review at a new spec, given in directory CWD, and refresh it onto that diff. */
+export function retargetReview(store: ReviewStore, id: string, cwd: string, opts: RetargetOptions): { review: Review; changed: boolean } {
+  const current = store.load(id)
+  if (current.target.spec.some((arg) => arg.includes(`${refPrefix(id)}/`))) {
+    throw new Error(`Review ${id} tracks a GitHub pull request; \`fdbk github pull\` keeps its diff up to date`)
+  }
+  const { worktree } = current.target
+  const spec = normalizeSpec(opts.spec, openRepo(cwd).toplevel === worktree ? cwd : worktree)
+  resolveSpec(spec, worktree)
+  store.mutate(id, (review) => {
+    if (opts.title !== undefined) review.title = opts.title
+    else if (review.title === defaultTitle(review.target.spec)) review.title = defaultTitle(spec)
+    review.target.spec = spec
+    return review
+  })
+  return refreshReview(store, id)
 }
 
 export interface Location {

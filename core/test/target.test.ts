@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { emptyTree, readLines } from "../src/git"
-import { parseSpec, resolveSpec } from "../src/target"
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { parseSpec, resolveSpec, normalizeSpec } from "../src/target"
 import { lines, makeRepo, type TestRepo } from "./helpers"
 
 let repo: TestRepo
@@ -28,6 +31,79 @@ describe("parseSpec", () => {
   test("rejects unsupported forms", () => {
     expect(() => parseSpec(["--no-index", "x", "y"], repo.dir)).toThrow()
     expect(() => parseSpec(["a", "b", "c"].map(() => "HEAD"), repo.dir)).toThrow()
+  })
+
+  test("rejects arguments that are neither revisions nor paths", () => {
+    const ambiguous = /ambiguous argument 'gone': unknown revision or path not in the working tree/
+    expect(() => parseSpec(["gone"], repo.dir)).toThrow(ambiguous)
+    expect(() => parseSpec(["HEAD", "gone"], repo.dir)).toThrow(ambiguous)
+    expect(() => parseSpec(["gone...main"], repo.dir)).toThrow(/ambiguous argument 'gone...main'/)
+    expect(() => parseSpec(["main..gone"], repo.dir)).toThrow(/ambiguous argument 'main..gone'/)
+    expect(() => parseSpec(["gone", "--", "a.txt"], repo.dir)).toThrow(/bad revision 'gone'/)
+  })
+
+  test("accepts existing paths and pathspecs without --", () => {
+    expect(parseSpec(["HEAD", "a.txt", "dir/b.txt"], repo.dir).paths).toEqual(["a.txt", "dir/b.txt"])
+    expect(parseSpec(["*.txt", ":(glob)dir/**"], repo.dir).paths).toEqual(["*.txt", ":(glob)dir/**"])
+    expect(parseSpec(["--", "gone"], repo.dir).paths).toEqual(["gone"])
+    expect(parseSpec([`${repo.dir}/a.txt`], repo.dir).paths).toEqual([`${repo.dir}/a.txt`])
+  })
+
+  test("accepts paths relative to a subdirectory", () => {
+    expect(parseSpec(["HEAD", "b.txt"], join(repo.dir, "dir")).paths).toEqual(["b.txt"])
+  })
+
+  test("accepts tracked paths that were deleted from the worktree", () => {
+    rmSync(join(repo.dir, "a.txt"))
+    expect(parseSpec(["HEAD", "a.txt"], repo.dir).paths).toEqual(["a.txt"])
+    repo.git("rm", "-q", "--cached", "a.txt")
+    expect(parseSpec(["HEAD", "a.txt"], repo.dir).paths).toEqual(["a.txt"])
+  })
+})
+
+describe("normalizeSpec", () => {
+  test("rewrites paths given from a subdirectory to be relative to the worktree root", () => {
+    const sub = join(repo.dir, "dir")
+    expect(normalizeSpec(["--cached", "--", ".", "../a.txt", ":(top)x", ":/y"], sub)).toEqual([
+      "--cached",
+      "--",
+      "dir",
+      "a.txt",
+      ":(top)x",
+      ":/y",
+    ])
+  })
+
+  test("rewrites magic pathspecs that are relative to the subdirectory", () => {
+    const sub = join(repo.dir, "dir")
+    expect(normalizeSpec(["HEAD", "--", ":!gen", ":^gen", ":(exclude,icase)gen", ":(glob)**/x"], sub)).toEqual([
+      "HEAD",
+      "--",
+      ":!dir/gen",
+      ":^dir/gen",
+      ":(exclude,icase)dir/gen",
+      ":(glob)dir/**/x",
+    ])
+  })
+
+  test("finds the subdirectory through a symlink", () => {
+    const link = join(mkdtempSync(join(tmpdir(), "fdbk-link-")), "sub")
+    symlinkSync(join(repo.dir, "dir"), link)
+    try {
+      expect(normalizeSpec(["HEAD", "--", "b.txt"], link)).toEqual(["HEAD", "--", "dir/b.txt"])
+    } finally {
+      rmSync(dirname(link), { recursive: true, force: true })
+    }
+  })
+
+  test("moves paths given without -- after one, so later refreshes don't depend on them existing", () => {
+    expect(normalizeSpec(["HEAD", "dir/", "./a.txt", "--cached"], repo.dir)).toEqual(["HEAD", "--cached", "--", "dir/", "./a.txt"])
+    expect(normalizeSpec(["HEAD", "b.txt"], join(repo.dir, "dir"))).toEqual(["HEAD", "--", "dir/b.txt"])
+    expect(normalizeSpec(["main...HEAD", "-w"], repo.dir)).toEqual(["main...HEAD", "-w"])
+  })
+
+  test("rejects specs that do not parse", () => {
+    expect(() => normalizeSpec(["gone"], repo.dir)).toThrow(/ambiguous argument 'gone'/)
   })
 })
 

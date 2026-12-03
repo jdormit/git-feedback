@@ -192,7 +192,12 @@ function unreviewedWorktree(info: RepoInfo, tree: Worktree, sessions: AgentSessi
 
 /** Whether SPEC depends on what is checked out in WORKTREE, rather than only on named commits. */
 function specUsesWorktree(spec: string[], worktree: string): boolean {
-  const { revs } = parseSpec(spec, worktree)
+  let revs: string[]
+  try {
+    revs = parseSpec(spec, worktree).revs
+  } catch {
+    return false
+  }
   if (revs.length !== 1) return revs.length === 0
   const range = /^(.*?)\.\.\.?(.*)$/.exec(revs[0]!)
   if (!range) return !revs[0]!.endsWith("^!")

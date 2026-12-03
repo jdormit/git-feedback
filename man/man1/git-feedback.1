@@ -53,8 +53,41 @@ includes resolved threads.
 Resolve the diff again, record a new revision if the code changed,
 and move threads.
 .TP
+\fBretarget\fR [\fB\-\-title\fR \fIT\fR] [\fB\-\-\fR] \fIgit diff args\fR...
+Point the review at a different diff, record it as a new revision and move
+threads onto it, as
+.B refresh
+does.
+Use this when the diff can no longer be resolved, such as after a branch it
+names was deleted.
+.B fdbk retarget \-\-
+with nothing after it targets unstaged changes.
+A title generated from the old arguments is regenerated; a custom title is
+kept unless
+.B \-\-title
+is given.
+Reviews of GitHub pull requests can't be retargeted.
+.TP
 .BR close " | " reopen " | " rm
 Close, reopen or delete the review.
+.SS Diff arguments
+As with
+.BR git\-diff (1),
+each argument before
+.B \-\-
+must name a revision or a path.
+Reviews store paths after a
+.B \-\-
+and relative to the worktree root, so a path that disappears later doesn't
+stop a review from refreshing.
+When a revision in a stored review no longer resolves,
+.BR refresh ,
+.B start
+and
+.B retarget
+fail, and
+.B show
+warns and prints the review as of its last revision.
 .SH COMMENT COMMANDS
 .TP
 \fBcomment\fR [\fB\-\-path\fR \fIP\fR [\fB\-\-line\fR \fIN\fR [\fB\-\-start\-line\fR \fIM\fR]] [\fB\-\-side old\fR|\fBnew\fR]] [\fB\-\-revision\fR \fIN\fR] \fIBODY\fR
