@@ -35,7 +35,7 @@ fdbk retarget -- origin/main...HEAD    # point the review at a different diff
 
 Every command accepts `--json`, which is the contract other frontends build on. When a repository has a single open review, commands use it; otherwise pass `--review <id>` or set `$FDBK_REVIEW`. Run `fdbk --help` for the rest.
 
-Comments are marked as written by an agent when `fdbk` runs inside Claude Code, Codex, OpenCode, or any harness that sets `$AI_AGENT`. Set `FDBK_AUTHOR_KIND=human` to turn this off.
+Comments are marked as written by an agent when `fdbk` runs inside Claude Code, Codex, OpenCode, Freehand, or any harness that sets `$AI_AGENT`. Set `FDBK_AUTHOR_KIND=human` to turn this off.
 
 ## Emacs
 

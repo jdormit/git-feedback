@@ -47,8 +47,8 @@ Comments
   BODY is --body TEXT or --body-file FILE ("-" for stdin).
   Authors default to git's user.name; --author NAME and --agent override
   (or $FDBK_AUTHOR and $FDBK_AUTHOR_KIND=agent). Inside Claude Code, Codex,
-  OpenCode or a harness that sets $AI_AGENT, authors default to that agent;
-  set $FDBK_AUTHOR_KIND=human to turn this off.
+  OpenCode, Freehand or a harness that sets $AI_AGENT, authors default to
+  that agent; set $FDBK_AUTHOR_KIND=human to turn this off.
 
 Queue
   queue [--days N] [<repo dir>...]     agent work and pull requests waiting for your review

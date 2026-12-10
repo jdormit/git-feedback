@@ -40,6 +40,7 @@ export function detectAgent(env: Record<string, string | undefined>): string | u
   if (env["CLAUDECODE"] || env["CLAUDE_CODE"]) return "claude"
   if (env["CODEX_SANDBOX"] || env["CODEX_CI"] || env["CODEX_THREAD_ID"]) return "codex"
   if (env["OPENCODE"] || env["OPENCODE_CLIENT"]) return "opencode"
+  if (env["FREEHAND_SESSION"]) return "freehand"
   return undefined
 }
 

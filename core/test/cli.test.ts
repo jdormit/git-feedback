@@ -100,6 +100,7 @@ test.each([
   [{ CODEX_THREAD_ID: "abc" }, "codex"],
   [{ OPENCODE: "1" }, "opencode"],
   [{ OPENCODE_CLIENT: "cli" }, "opencode"],
+  [{ FREEHAND_SESSION: "/tmp/session" }, "freehand"],
 ])("detects agent harness from %j", async (env, name) => {
   expect(await authorFor(env)).toEqual({ name, kind: "agent" })
 })

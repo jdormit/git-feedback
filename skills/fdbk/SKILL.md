@@ -28,9 +28,11 @@ The tools only see reviews in the repository the session was started in. To work
 
 Commands use the only open review in the repository. When there are several, pass `--review <id>` (or the `review` argument), using an id from the list. Thread ids may be shortened to any unique prefix. For bodies with several lines or shell metacharacters, use `--body-file -` and pipe the text on stdin.
 
-Comments must be marked as written by an agent so the user can tell them apart from their own. The review tools do this, and so does `fdbk` inside Claude Code, Codex, OpenCode, or a harness that sets `$AI_AGENT`. Anywhere else, pass `--agent --author <your harness name>` (for example `--agent --author cursor`) to `comment` and `reply`.
+Comments must be marked as written by an agent so the user can tell them apart from their own. The review tools do this, and so does `fdbk` inside Claude Code, Codex, OpenCode, Freehand, or a harness that sets `$AI_AGENT`. Anywhere else, pass `--agent --author <your harness name>` (for example `--agent --author cursor`) to `comment` and `reply`.
 
 ## Addressing review feedback
+
+If the user invokes this skill without saying what they want (for example a bare `/fdbk`), address the feedback on the open review.
 
 These steps name CLI commands; use the matching tool from the table when the tools are available.
 
